@@ -1,0 +1,7 @@
+build/
+.sysbench_ssd_*.bin
+*.o
+*.a
+*.so
+*.swp
+*~
