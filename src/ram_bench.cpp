@@ -19,7 +19,7 @@ struct AlignedBuf {
     void* ptr = nullptr;
     size_t size = 0;
 
-    explicit AlignedBuf(size_t bytes) : size(bytes) {
+    explicit AlignedBuf(size_t bytes, bool hugepage = true) : size(bytes) {
         ptr = mmap(nullptr, bytes, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (ptr == MAP_FAILED) {
@@ -27,7 +27,9 @@ struct AlignedBuf {
             return;
         }
 #ifdef MADV_HUGEPAGE
-        madvise(ptr, bytes, MADV_HUGEPAGE);
+        madvise(ptr, bytes, hugepage ? MADV_HUGEPAGE : MADV_NOHUGEPAGE);
+#else
+        (void)hugepage;
 #endif
         // Fault in all pages
         std::memset(ptr, 1, bytes);
@@ -216,7 +218,7 @@ std::vector<Metric> run_ram_benchmark(const BenchOptions& opts) {
         out.push_back({"RAM", "STREAM Triad (" + std::to_string(threads) + "T)", gb_s, "GB/s", ""});
     }
 
-    // 6. Random Pointer-Chasing Latency (256 MiB, 64B stride nodes)
+    // 6. Random Pointer-Chasing Latency (256 MiB, 64B stride nodes): THP (2M) vs 4K pages
     {
         const size_t lat_bytes = 256ULL * 1024 * 1024;
         const size_t stride = 64; // 1 cache line
@@ -231,25 +233,32 @@ std::vector<Metric> run_ram_benchmark(const BenchOptions& opts) {
             std::swap(order[i], order[dist(rng)]);
         }
 
-        // Reuse buf_a as node arena
-        char* base = A;
-        for (size_t i = 0; i < num_nodes; ++i) {
-            uint32_t cur = order[i];
-            uint32_t nxt = order[(i + 1) % num_nodes];
-            void* next_ptr = base + static_cast<size_t>(nxt) * stride;
-            *reinterpret_cast<void**>(base + static_cast<size_t>(cur) * stride) = next_ptr;
-        }
-
         const uint64_t hops = opts.quick ? 5'000'000ULL : 20'000'000ULL;
-        void* p = base;
-        auto t0 = Clock::now();
-        for (uint64_t h = 0; h < hops; ++h) {
-            p = *reinterpret_cast<void**>(p);
+        auto measure_chase = [&](char* base) -> double {
+            for (size_t i = 0; i < num_nodes; ++i) {
+                uint32_t cur = order[i];
+                uint32_t nxt = order[(i + 1) % num_nodes];
+                void* next_ptr = base + static_cast<size_t>(nxt) * stride;
+                *reinterpret_cast<void**>(base + static_cast<size_t>(cur) * stride) = next_ptr;
+            }
+            void* p = base;
+            auto t0 = Clock::now();
+            for (uint64_t h = 0; h < hops; ++h) {
+                p = *reinterpret_cast<void**>(p);
+            }
+            auto t1 = Clock::now();
+            sink ^= reinterpret_cast<uintptr_t>(p);
+            return (elapsed_sec(t0, t1) * 1e9) / static_cast<double>(hops);
+        };
+
+        double ns_thp = measure_chase(A);
+        out.push_back({"RAM", "Random Latency (256M, THP)", ns_thp, "ns", "2M hugepages"});
+
+        AlignedBuf buf_4k(lat_bytes, false);
+        if (buf_4k.ptr) {
+            double ns_4k = measure_chase(static_cast<char*>(buf_4k.ptr));
+            out.push_back({"RAM", "Random Latency (256M, 4K)", ns_4k, "ns", "NOHUGEPAGE (TLB)"});
         }
-        auto t1 = Clock::now();
-        sink ^= reinterpret_cast<uintptr_t>(p);
-        double ns_per_hop = (elapsed_sec(t0, t1) * 1e9) / static_cast<double>(hops);
-        out.push_back({"RAM", "Random Latency (256 MiB)", ns_per_hop, "ns", ""});
     }
 
     (void)sink;

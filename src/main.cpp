@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <sys/utsname.h>
@@ -160,8 +161,18 @@ SystemInfo query_system_info() {
             std::string drv = read_symlink_basename(base + "/driver");
             if (ven.empty() || dev.empty()) continue;
 
+            std::string link_spd = read_sysfs_line(base + "/current_link_speed");
+            std::string link_wid = read_sysfs_line(base + "/current_link_width");
+            std::string link_str;
+            if (!link_spd.empty() && !link_wid.empty()) {
+                // Trim " PCIe" suffix if present
+                auto pcie_pos = link_spd.find(" PCIe");
+                if (pcie_pos != std::string::npos) link_spd = link_spd.substr(0, pcie_pos);
+                link_str = ", " + link_spd + " x" + link_wid;
+            }
+
             std::string pci_id = ven + ":" + dev + " (subsys " + sven + ":" + sdev + ", " + bdf +
-                                 (drv.empty() ? "" : ", drv=" + drv) + ")";
+                                 (drv.empty() ? "" : ", drv=" + drv) + link_str + ")";
             if (cls.rfind("0x03", 0) == 0) {
                 std::string label = (ven == "10de") ? (!info.gpu_name.empty() ? info.gpu_name : "NVIDIA GPU")
                                   : (ven == "1002") ? "AMD Radeon iGPU"
@@ -223,7 +234,10 @@ namespace {
 void print_usage(const char* prog) {
     std::cout << "Usage: " << prog << " [options]\n"
               << "Options:\n"
-              << "  --all             Run all benchmarks (default if no subsystem selected)\n"
+              << "  --gui             Launch Dear ImGui desktop GUI (default when no CLI flags)\n"
+              << "  --cli             Run benchmarks in terminal (CLI) mode\n"
+              << "  --tui, --curses   Launch interactive ncurses TUI\n"
+              << "  --all             Run all benchmarks in CLI mode\n"
               << "  --cpu             Run CPU benchmark (x86-64 asm, AVX2 FMA, primes)\n"
               << "  --ram             Run RAM bandwidth & latency benchmark\n"
               << "  --ssd             Run SSD sequential & random 4K benchmark\n"
@@ -231,11 +245,15 @@ void print_usage(const char* prog) {
               << "  --vram            Run VRAM & PCIe bandwidth benchmark\n"
               << "  --display         Run screen refresh & frame-pacing benchmark\n"
               << "  --net             Run network throughput & latency benchmark\n"
+              << "  --os              Run OS syscall, context-switch & page-fault benchmark\n"
+              << "  --sensors         Read hardware temperatures, power & clocks (NVML/hwmon/RAPL)\n"
               << "  --quick           Shorter/faster iterations\n"
-              << "  --tui, --curses   Launch interactive ncurses TUI\n"
               << "  --ids             Show detected hardware & equipment IDs only\n"
               << "  --threads N       Override CPU/RAM thread count\n"
+              << "  --loop N          Repeat benchmark suite N times (thermal soak)\n"
               << "  --ssd-path DIR    Directory for temporary SSD benchmark file (default: .)\n"
+              << "  --save FILE       Save JSON report to FILE\n"
+              << "  --compare FILE    Compare results against a saved JSON baseline\n"
               << "  --json            Output results as JSON\n"
               << "  -h, --help        Show this help\n";
 }
@@ -250,37 +268,75 @@ std::string json_escape(const std::string& s) {
     return out;
 }
 
-void print_json(const sysbench::SystemInfo& info, const std::vector<sysbench::Metric>& metrics) {
-    std::cout << "{\n";
-    std::cout << "  \"system\": {\n"
-              << "    \"os\": \"" << json_escape(info.os_name) << "\",\n"
-              << "    \"kernel\": \"" << json_escape(info.kernel) << "\",\n"
-              << "    \"cpu\": \"" << json_escape(info.cpu_model) << "\",\n"
-              << "    \"logical_cpus\": " << info.logical_cpus << ",\n"
-              << "    \"ram_gib\": " << std::fixed << std::setprecision(2) << info.total_ram_gb << ",\n"
-              << "    \"gpu\": \"" << json_escape(info.gpu_name) << "\",\n"
-              << "    \"vram_gib\": " << std::fixed << std::setprecision(2) << info.vram_total_gb << "\n"
-              << "  },\n";
-    std::cout << "  \"equipment\": [\n";
+void write_json(std::ostream& os, const sysbench::SystemInfo& info, const std::vector<sysbench::Metric>& metrics) {
+    os << "{\n";
+    os << "  \"system\": {\n"
+       << "    \"os\": \"" << json_escape(info.os_name) << "\",\n"
+       << "    \"kernel\": \"" << json_escape(info.kernel) << "\",\n"
+       << "    \"cpu\": \"" << json_escape(info.cpu_model) << "\",\n"
+       << "    \"logical_cpus\": " << info.logical_cpus << ",\n"
+       << "    \"ram_gib\": " << std::fixed << std::setprecision(2) << info.total_ram_gb << ",\n"
+       << "    \"gpu\": \"" << json_escape(info.gpu_name) << "\",\n"
+       << "    \"vram_gib\": " << std::fixed << std::setprecision(2) << info.vram_total_gb << "\n"
+       << "  },\n";
+    os << "  \"equipment\": [\n";
     for (size_t i = 0; i < info.equipment.size(); ++i) {
         const auto& e = info.equipment[i];
-        std::cout << "    {\"kind\": \"" << json_escape(e.kind) << "\", "
-                  << "\"name\": \"" << json_escape(e.name) << "\", "
-                  << "\"id\": \"" << json_escape(e.id) << "\"}"
-                  << (i + 1 < info.equipment.size() ? "," : "") << "\n";
+        os << "    {\"kind\": \"" << json_escape(e.kind) << "\", "
+           << "\"name\": \"" << json_escape(e.name) << "\", "
+           << "\"id\": \"" << json_escape(e.id) << "\"}"
+           << (i + 1 < info.equipment.size() ? "," : "") << "\n";
     }
-    std::cout << "  ],\n";
-    std::cout << "  \"metrics\": [\n";
+    os << "  ],\n";
+    os << "  \"metrics\": [\n";
     for (size_t i = 0; i < metrics.size(); ++i) {
         const auto& m = metrics[i];
-        std::cout << "    {\"category\": \"" << json_escape(m.category) << "\", "
-                  << "\"name\": \"" << json_escape(m.name) << "\", "
-                  << "\"value\": " << std::fixed << std::setprecision(2) << m.value << ", "
-                  << "\"unit\": \"" << json_escape(m.unit) << "\", "
-                  << "\"note\": \"" << json_escape(m.note) << "\"}"
-                  << (i + 1 < metrics.size() ? "," : "") << "\n";
+        os << "    {\"category\": \"" << json_escape(m.category) << "\", "
+           << "\"name\": \"" << json_escape(m.name) << "\", "
+           << "\"value\": " << std::fixed << std::setprecision(2) << m.value << ", "
+           << "\"unit\": \"" << json_escape(m.unit) << "\", "
+           << "\"note\": \"" << json_escape(m.note) << "\"}"
+           << (i + 1 < metrics.size() ? "," : "") << "\n";
     }
-    std::cout << "  ]\n}\n";
+    os << "  ]\n}\n";
+}
+
+// Parse baseline metrics ("category", "name", "value") from a saved sysbench JSON report
+std::map<std::string, double> load_baseline_metrics(const std::string& path) {
+    std::map<std::string, double> baseline;
+    std::ifstream f(path);
+    if (!f) return baseline;
+    std::string line;
+    auto extract_str = [](const std::string& s, const std::string& key) -> std::string {
+        std::string pat = "\"" + key + "\": \"";
+        auto pos = s.find(pat);
+        if (pos == std::string::npos) return "";
+        pos += pat.size();
+        auto end = s.find('"', pos);
+        if (end == std::string::npos) return "";
+        return s.substr(pos, end - pos);
+    };
+    auto extract_num = [](const std::string& s, const std::string& key, double& out) -> bool {
+        std::string pat = "\"" + key + "\": ";
+        auto pos = s.find(pat);
+        if (pos == std::string::npos) return false;
+        pos += pat.size();
+        try {
+            out = std::stod(s.substr(pos));
+            return true;
+        } catch (...) {
+            return false;
+        }
+    };
+    while (std::getline(f, line)) {
+        std::string cat = extract_str(line, "category");
+        std::string name = extract_str(line, "name");
+        double val = 0.0;
+        if (!cat.empty() && !name.empty() && extract_num(line, "value", val)) {
+            baseline[cat + "|" + name] = val;
+        }
+    }
+    return baseline;
 }
 
 } // namespace
@@ -290,6 +346,7 @@ int main(int argc, char** argv) {
     bool any_selected = false;
 
     bool ids_only = false;
+    bool cli_mode = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -300,7 +357,8 @@ int main(int argc, char** argv) {
             ids_only = true;
         } else if (arg == "--all") {
             opts.run_cpu = opts.run_ram = opts.run_ssd = opts.run_gpu =
-                opts.run_vram = opts.run_display = opts.run_net = true;
+                opts.run_vram = opts.run_display = opts.run_net =
+                opts.run_os = opts.run_sensors = true;
             any_selected = true;
         } else if (arg == "--cpu") {
             opts.run_cpu = any_selected = true;
@@ -316,16 +374,30 @@ int main(int argc, char** argv) {
             opts.run_display = any_selected = true;
         } else if (arg == "--net") {
             opts.run_net = any_selected = true;
+        } else if (arg == "--os") {
+            opts.run_os = any_selected = true;
+        } else if (arg == "--sensors") {
+            opts.run_sensors = any_selected = true;
         } else if (arg == "--quick") {
             opts.quick = true;
         } else if (arg == "--tui" || arg == "--curses") {
             opts.tui = true;
+        } else if (arg == "--gui") {
+            opts.gui = true;
+        } else if (arg == "--cli") {
+            cli_mode = true;
         } else if (arg == "--json") {
             opts.json = true;
         } else if (arg == "--threads" && i + 1 < argc) {
             opts.threads = std::atoi(argv[++i]);
+        } else if (arg == "--loop" && i + 1 < argc) {
+            opts.loop_count = std::max(1, std::atoi(argv[++i]));
         } else if (arg == "--ssd-path" && i + 1 < argc) {
             opts.ssd_path = argv[++i];
+        } else if (arg == "--save" && i + 1 < argc) {
+            opts.save_path = argv[++i];
+        } else if (arg == "--compare" && i + 1 < argc) {
+            opts.compare_path = argv[++i];
         } else {
             std::cerr << "Unknown option: " << arg << "\n";
             print_usage(argv[0]);
@@ -335,11 +407,20 @@ int main(int argc, char** argv) {
 
     if (!any_selected) {
         opts.run_cpu = opts.run_ram = opts.run_ssd = opts.run_gpu =
-            opts.run_vram = opts.run_display = opts.run_net = true;
+            opts.run_vram = opts.run_display = opts.run_net =
+            opts.run_os = opts.run_sensors = true;
+    }
+
+    if (!opts.tui && !cli_mode && !any_selected && !ids_only && !opts.json &&
+        opts.save_path.empty() && opts.compare_path.empty()) {
+        opts.gui = true;
     }
 
     auto sys = sysbench::query_system_info();
 
+    if (opts.gui) {
+        return sysbench::run_gui(sys, opts);
+    }
     if (opts.tui) {
         return sysbench::run_tui(sys, opts);
     }
@@ -370,8 +451,17 @@ int main(int argc, char** argv) {
 
     std::vector<sysbench::Metric> all_metrics;
     if (ids_only) {
-        if (opts.json) print_json(sys, all_metrics);
+        if (opts.json) write_json(std::cout, sys, all_metrics);
         return 0;
+    }
+
+    std::map<std::string, double> baseline;
+    if (!opts.compare_path.empty()) {
+        baseline = load_baseline_metrics(opts.compare_path);
+        if (!opts.json) {
+            std::cout << "Comparing against baseline: " << opts.compare_path
+                      << " (" << baseline.size() << " metrics loaded)\n\n";
+        }
     }
 
     auto append_and_print = [&](const std::string& title, std::vector<sysbench::Metric>&& res) {
@@ -381,6 +471,17 @@ int main(int argc, char** argv) {
                 std::cout << "  " << std::left << std::setw(32) << m.name
                           << std::right << std::setw(10) << std::fixed << std::setprecision(2) << m.value
                           << " " << std::left << std::setw(8) << m.unit;
+                if (!baseline.empty()) {
+                    auto it = baseline.find(m.category + "|" + m.name);
+                    if (it != baseline.end() && it->second > 0.0) {
+                        double pct = ((m.value - it->second) / it->second) * 100.0;
+                        std::ostringstream ds;
+                        ds << (pct >= 0.0 ? "+" : "") << std::fixed << std::setprecision(1) << pct << "%";
+                        std::cout << " [" << std::right << std::setw(7) << ds.str() << "]";
+                    } else {
+                        std::cout << " [   --  ]";
+                    }
+                }
                 if (!m.note.empty()) {
                     std::cout << "  (" << m.note << ")";
                 }
@@ -391,16 +492,39 @@ int main(int argc, char** argv) {
         all_metrics.insert(all_metrics.end(), res.begin(), res.end());
     };
 
-    if (opts.run_cpu) append_and_print("CPU", sysbench::run_cpu_benchmark(opts));
-    if (opts.run_ram) append_and_print("RAM", sysbench::run_ram_benchmark(opts));
-    if (opts.run_ssd) append_and_print("SSD", sysbench::run_ssd_benchmark(opts));
-    if (opts.run_gpu) append_and_print("GPU", sysbench::run_gpu_benchmark(opts));
-    if (opts.run_vram) append_and_print("VRAM", sysbench::run_vram_benchmark(opts));
-    if (opts.run_display) append_and_print("Display", sysbench::run_display_benchmark(opts));
-    if (opts.run_net) append_and_print("Network", sysbench::run_net_benchmark(opts));
+    for (int iter = 0; iter < opts.loop_count; ++iter) {
+        if (opts.loop_count > 1 && !opts.json) {
+            std::cout << "=== Iteration " << (iter + 1) << " / " << opts.loop_count << " ===\n";
+        }
+        if (opts.loop_count > 1 && iter == opts.loop_count - 1) {
+            // Keep final iteration in all_metrics for JSON/save
+            all_metrics.clear();
+        }
+        if (opts.run_cpu) append_and_print("CPU", sysbench::run_cpu_benchmark(opts));
+        if (opts.run_ram) append_and_print("RAM", sysbench::run_ram_benchmark(opts));
+        if (opts.run_ssd) append_and_print("SSD", sysbench::run_ssd_benchmark(opts));
+        if (opts.run_gpu) append_and_print("GPU", sysbench::run_gpu_benchmark(opts));
+        if (opts.run_vram) append_and_print("VRAM", sysbench::run_vram_benchmark(opts));
+        if (opts.run_display) append_and_print("Display", sysbench::run_display_benchmark(opts));
+        if (opts.run_net) append_and_print("Network", sysbench::run_net_benchmark(opts));
+        if (opts.run_os) append_and_print("OS", sysbench::run_os_benchmark(opts));
+        if (opts.run_sensors) append_and_print("Sensors", sysbench::run_sensors_benchmark(opts));
+    }
+
+    if (!opts.save_path.empty()) {
+        std::ofstream sf(opts.save_path);
+        if (sf) {
+            write_json(sf, sys, all_metrics);
+            if (!opts.json) {
+                std::cout << "Saved JSON report to: " << opts.save_path << "\n";
+            }
+        } else {
+            std::cerr << "Failed to write report to: " << opts.save_path << "\n";
+        }
+    }
 
     if (opts.json) {
-        print_json(sys, all_metrics);
+        write_json(std::cout, sys, all_metrics);
     }
 
     return 0;

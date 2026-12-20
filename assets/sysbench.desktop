@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=System Benchmark Suite
+Comment=CPU, RAM, SSD, GPU, VRAM, Display, Network, OS & Sensors Benchmark
+Exec=/home/steven/Tools/SystemBenmark/build/sysbench
+Icon=sysbench
+StartupWMClass=sysbench
+Terminal=false
+Categories=System;Utility;Monitor;

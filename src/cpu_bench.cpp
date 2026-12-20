@@ -1,9 +1,15 @@
 #include "common.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <immintrin.h>
+#include <numeric>
+#include <pthread.h>
+#include <random>
+#include <sched.h>
 #include <thread>
 #include <vector>
 
@@ -166,9 +172,8 @@ double run_mt(int threads, Fn&& fn) {
             ready.fetch_add(1, std::memory_order_release);
             while (!go.load(std::memory_order_acquire)) {
             }
-            double r = static_cast<double>(fn());
-            // Prevent DCE
-            if (r == -123456.789) sink = r;
+            volatile double r = static_cast<double>(fn());
+            sink = r;
         });
     }
 
@@ -181,6 +186,91 @@ double run_mt(int threads, Fn&& fn) {
     (void)sink;
     return elapsed_sec(t0, t1);
 }
+
+void pin_to_cpu(int cpu_id) {
+#ifdef __linux__
+    cpu_set_t cpuset;
+    CPU_ZERO(&cpuset);
+    CPU_SET(cpu_id, &cpuset);
+    pthread_setaffinity_np(pthread_self(), sizeof(cpu_set_t), &cpuset);
+#else
+    (void)cpu_id;
+#endif
+}
+
+double measure_cache_latency_ns(size_t bytes, uint64_t hops) {
+    const size_t stride = 64;
+    const size_t num_nodes = bytes / stride;
+    void* mem = std::aligned_alloc(64, bytes);
+    if (!mem) return 0.0;
+
+    std::vector<uint32_t> order(num_nodes);
+    std::iota(order.begin(), order.end(), 0);
+    std::mt19937_64 rng(0xCAFEBABEULL + bytes);
+    for (size_t i = num_nodes - 1; i > 0; --i) {
+        std::uniform_int_distribution<size_t> dist(0, i - 1);
+        std::swap(order[i], order[dist(rng)]);
+    }
+
+    char* base = static_cast<char*>(mem);
+    for (size_t i = 0; i < num_nodes; ++i) {
+        uint32_t cur = order[i];
+        uint32_t nxt = order[(i + 1) % num_nodes];
+        *reinterpret_cast<void**>(base + static_cast<size_t>(cur) * stride) =
+            base + static_cast<size_t>(nxt) * stride;
+    }
+
+    void* p = base;
+    for (uint64_t h = 0; h < std::min<uint64_t>(hops / 10, 100000ULL); ++h) {
+        p = *reinterpret_cast<void**>(p);
+    }
+
+    auto t0 = Clock::now();
+    for (uint64_t h = 0; h < hops; ++h) {
+        p = *reinterpret_cast<void**>(p);
+    }
+    auto t1 = Clock::now();
+    volatile uintptr_t sink = reinterpret_cast<uintptr_t>(p);
+    (void)sink;
+    std::free(mem);
+    return (elapsed_sec(t0, t1) * 1e9) / static_cast<double>(hops);
+}
+
+#ifdef __SSE4_2__
+__attribute__((noinline))
+uint64_t crc32c_kernel(const uint64_t* data, size_t count, int passes) {
+    uint64_t crc0 = 0x123456789ABCDEF0ULL;
+    uint64_t crc1 = 0x0FEDCBA987654321ULL;
+    for (int p = 0; p < passes; ++p) {
+        for (size_t i = 0; i + 1 < count; i += 2) {
+            crc0 = _mm_crc32_u64(crc0, data[i]);
+            crc1 = _mm_crc32_u64(crc1, data[i + 1]);
+        }
+    }
+    return crc0 ^ crc1;
+}
+#endif
+
+#ifdef __AES__
+__attribute__((noinline))
+uint64_t aes128_kernel(size_t blocks, uint64_t iters) {
+    __m128i key = _mm_set_epi32(0x12345678, 0x9ABCDEF0, 0x0F1E2D3C, 0x4B5A6978);
+    __m128i s0 = _mm_set1_epi64x(1);
+    __m128i s1 = _mm_set1_epi64x(2);
+    __m128i s2 = _mm_set1_epi64x(3);
+    __m128i s3 = _mm_set1_epi64x(4);
+    for (uint64_t it = 0; it < iters; ++it) {
+        for (size_t b = 0; b < blocks; ++b) {
+            s0 = _mm_aesenc_si128(s0, key);
+            s1 = _mm_aesenc_si128(s1, key);
+            s2 = _mm_aesenc_si128(s2, key);
+            s3 = _mm_aesenc_si128(s3, key);
+        }
+    }
+    __m128i res = _mm_xor_si128(_mm_xor_si128(s0, s1), _mm_xor_si128(s2, s3));
+    return static_cast<uint64_t>(_mm_cvtsi128_si64(res));
+}
+#endif
 
 } // namespace
 
@@ -267,6 +357,87 @@ std::vector<Metric> run_cpu_benchmark(const BenchOptions& opts) {
         out.push_back({"CPU", "Prime Trial (" + std::to_string(threads) + "T, to " + std::to_string(limit / 1000000) + "M)",
                        ms, "ms", std::to_string(total_primes.load()) + " primes"});
     }
+
+    // 7. Cache Hierarchy Latency Sweep (L1 / L2 / L3 / DRAM)
+    {
+        struct Level { const char* name; size_t bytes; uint64_t hops; };
+        const Level levels[] = {
+            {"L1d Cache Latency (16K)", 16ULL * 1024, opts.quick ? 10'000'000ULL : 40'000'000ULL},
+            {"L2 Cache Latency (256K)", 256ULL * 1024, opts.quick ? 5'000'000ULL : 20'000'000ULL},
+            {"L3 Cache Latency (8M)", 8ULL * 1024 * 1024, opts.quick ? 2'000'000ULL : 8'000'000ULL},
+        };
+        for (const auto& lv : levels) {
+            double ns = measure_cache_latency_ns(lv.bytes, lv.hops);
+            out.push_back({"CPU", lv.name, ns, "ns", "64B pointer-chase"});
+        }
+    }
+
+    // 8. Core-to-Core Atomic Ping-Pong Latency
+    if (threads >= 2) {
+        alignas(64) std::atomic<uint64_t> ping{0};
+        const uint64_t rounds = opts.quick ? 200'000ULL : 1'000'000ULL;
+        int core_a = 0;
+        int core_b = (threads >= 4) ? (threads / 2) : 1;
+        std::atomic<bool> ready_b{false};
+
+        std::thread tb([&]() {
+            pin_to_cpu(core_b);
+            ready_b.store(true, std::memory_order_release);
+            for (uint64_t r = 0; r < rounds; ++r) {
+                while (ping.load(std::memory_order_acquire) != (r * 2 + 1)) {}
+                ping.store(r * 2 + 2, std::memory_order_release);
+            }
+        });
+
+        pin_to_cpu(core_a);
+        while (!ready_b.load(std::memory_order_acquire)) {}
+        auto t0 = Clock::now();
+        for (uint64_t r = 0; r < rounds; ++r) {
+            ping.store(r * 2 + 1, std::memory_order_release);
+            while (ping.load(std::memory_order_acquire) != (r * 2 + 2)) {}
+        }
+        auto t1 = Clock::now();
+        tb.join();
+        // Each round has 2 transfers (A->B and B->A)
+        double ns_one_way = (elapsed_sec(t0, t1) * 1e9) / static_cast<double>(rounds * 2);
+        out.push_back({"CPU", "Core-to-Core Latency", ns_one_way, "ns",
+                       "CPU " + std::to_string(core_a) + " <-> CPU " + std::to_string(core_b)});
+    }
+
+#ifdef __SSE4_2__
+    // 9. Hardware CRC32C Throughput (1T)
+    {
+        const size_t bytes = 16ULL * 1024 * 1024;
+        const int passes = opts.quick ? 16 : 64;
+        std::vector<uint64_t> data(bytes / sizeof(uint64_t), 0xA5A55A5A12345678ULL);
+        auto t0 = Clock::now();
+        volatile uint64_t sink = crc32c_kernel(data.data(), data.size(), passes);
+        auto t1 = Clock::now();
+        (void)sink;
+        double gb_s = (static_cast<double>(bytes) * passes) / (elapsed_sec(t0, t1) * 1e9);
+        out.push_back({"CPU", "CRC32C (1T, SSE4.2)", gb_s, "GB/s", ""});
+    }
+#endif
+
+#ifdef __AES__
+    // 10. Hardware AES-128 Round Throughput (1T & MT)
+    {
+        const size_t blocks_per_iter = 10; // 4 lanes * 10 rounds * 16B = 640B/iter
+        const uint64_t iters = opts.quick ? 2'000'000ULL : 8'000'000ULL;
+        const double bytes_per_thread = static_cast<double>(iters) * blocks_per_iter * 4.0 * 16.0;
+
+        auto t0 = Clock::now();
+        volatile uint64_t sink = aes128_kernel(blocks_per_iter, iters);
+        auto t1 = Clock::now();
+        (void)sink;
+        double gb_s_1t = bytes_per_thread / (elapsed_sec(t0, t1) * 1e9);
+        out.push_back({"CPU", "AES-128 (1T, AES-NI)", gb_s_1t, "GB/s", ""});
+
+        double sec_mt = run_mt(threads, [&]() { return aes128_kernel(blocks_per_iter, iters); });
+        double gb_s_mt = (bytes_per_thread * threads) / (sec_mt * 1e9);
+        out.push_back({"CPU", "AES-128 (" + std::to_string(threads) + "T, AES-NI)", gb_s_mt, "GB/s", ""});
+    }
+#endif
 
     return out;
 }

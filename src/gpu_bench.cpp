@@ -246,6 +246,96 @@ L_INT32_DONE:
     st.global.u32 [%rd2], %r6;
     ret;
 }
+
+.visible .entry fma_fp16x2_kernel(
+    .param .u64 param_out,
+    .param .u32 param_iters
+) {
+    .reg .pred %p<2>;
+    .reg .u32 %r<8>;
+    .reg .u64 %rd<6>;
+    .reg .b32 %h<12>;
+
+    ld.param.u64 %rd0, [param_out];
+    ld.param.u32 %r0, [param_iters];
+
+    mov.u32 %r1, %ctaid.x;
+    mov.u32 %r2, %ntid.x;
+    mov.u32 %r3, %tid.x;
+    mad.lo.u32 %r4, %r1, %r2, %r3;
+
+    // 1.0 in IEEE 754 fp16 is 0x3C00 -> packed f16x2 is 0x3C003C00
+    // 0.9995 in fp16 is ~0x3BFF -> packed 0x3BFF3BFF
+    // 0.0005 in fp16 is ~0x1018 -> packed 0x10181018
+    mov.b32 %h0, 0x3C003C00;
+    mov.b32 %h1, 0x3C013C01;
+    mov.b32 %h2, 0x3C023C02;
+    mov.b32 %h3, 0x3C033C03;
+    mov.b32 %h4, 0x3C043C04;
+    mov.b32 %h5, 0x3C053C05;
+    mov.b32 %h6, 0x3C063C06;
+    mov.b32 %h7, 0x3C073C07;
+    mov.b32 %h8, 0x3BFF3BFF;
+    mov.b32 %h9, 0x10181018;
+
+    mov.u32 %r5, 0;
+L_FP16_LOOP:
+    setp.ge.u32 %p0, %r5, %r0;
+    @%p0 bra L_FP16_DONE;
+
+    fma.rn.f16x2 %h0, %h0, %h8, %h9;
+    fma.rn.f16x2 %h1, %h1, %h8, %h9;
+    fma.rn.f16x2 %h2, %h2, %h8, %h9;
+    fma.rn.f16x2 %h3, %h3, %h8, %h9;
+    fma.rn.f16x2 %h4, %h4, %h8, %h9;
+    fma.rn.f16x2 %h5, %h5, %h8, %h9;
+    fma.rn.f16x2 %h6, %h6, %h8, %h9;
+    fma.rn.f16x2 %h7, %h7, %h8, %h9;
+
+    fma.rn.f16x2 %h0, %h0, %h8, %h9;
+    fma.rn.f16x2 %h1, %h1, %h8, %h9;
+    fma.rn.f16x2 %h2, %h2, %h8, %h9;
+    fma.rn.f16x2 %h3, %h3, %h8, %h9;
+    fma.rn.f16x2 %h4, %h4, %h8, %h9;
+    fma.rn.f16x2 %h5, %h5, %h8, %h9;
+    fma.rn.f16x2 %h6, %h6, %h8, %h9;
+    fma.rn.f16x2 %h7, %h7, %h8, %h9;
+
+    fma.rn.f16x2 %h0, %h0, %h8, %h9;
+    fma.rn.f16x2 %h1, %h1, %h8, %h9;
+    fma.rn.f16x2 %h2, %h2, %h8, %h9;
+    fma.rn.f16x2 %h3, %h3, %h8, %h9;
+    fma.rn.f16x2 %h4, %h4, %h8, %h9;
+    fma.rn.f16x2 %h5, %h5, %h8, %h9;
+    fma.rn.f16x2 %h6, %h6, %h8, %h9;
+    fma.rn.f16x2 %h7, %h7, %h8, %h9;
+
+    fma.rn.f16x2 %h0, %h0, %h8, %h9;
+    fma.rn.f16x2 %h1, %h1, %h8, %h9;
+    fma.rn.f16x2 %h2, %h2, %h8, %h9;
+    fma.rn.f16x2 %h3, %h3, %h8, %h9;
+    fma.rn.f16x2 %h4, %h4, %h8, %h9;
+    fma.rn.f16x2 %h5, %h5, %h8, %h9;
+    fma.rn.f16x2 %h6, %h6, %h8, %h9;
+    fma.rn.f16x2 %h7, %h7, %h8, %h9;
+
+    add.u32 %r5, %r5, 1;
+    bra L_FP16_LOOP;
+
+L_FP16_DONE:
+    add.f16x2 %h0, %h0, %h1;
+    add.f16x2 %h2, %h2, %h3;
+    add.f16x2 %h4, %h4, %h5;
+    add.f16x2 %h6, %h6, %h7;
+    add.f16x2 %h0, %h0, %h2;
+    add.f16x2 %h4, %h4, %h6;
+    add.f16x2 %h0, %h0, %h4;
+
+    mul.wide.u32 %rd1, %r4, 4;
+    add.u64 %rd2, %rd0, %rd1;
+    st.global.u32 [%rd2], %h0;
+    ret;
+}
 )PTX";
 
 #if HAVE_VK_SPV
@@ -501,10 +591,11 @@ std::vector<Metric> run_gpu_benchmark(const BenchOptions& opts) {
         auto* api = ctx.api;
         cuda_dyn::CUmodule mod = nullptr;
         if (api->cuModuleLoadData(&mod, kPtxComputeKernels) == cuda_dyn::CUDA_SUCCESS) {
-            cuda_dyn::CUfunction fn_fp32 = nullptr, fn_fp64 = nullptr, fn_int32 = nullptr;
+            cuda_dyn::CUfunction fn_fp32 = nullptr, fn_fp64 = nullptr, fn_int32 = nullptr, fn_fp16 = nullptr;
             api->cuModuleGetFunction(&fn_fp32, mod, "fma_fp32_kernel");
             api->cuModuleGetFunction(&fn_fp64, mod, "fma_fp64_kernel");
             api->cuModuleGetFunction(&fn_int32, mod, "mad_int32_kernel");
+            api->cuModuleGetFunction(&fn_fp16, mod, "fma_fp16x2_kernel");
 
             const unsigned int block_dim = 256;
             const unsigned int grid_dim = static_cast<unsigned int>(std::max(1, ctx.sm_count) * 32);
@@ -553,6 +644,19 @@ std::vector<Metric> run_gpu_benchmark(const BenchOptions& opts) {
                 double sec = elapsed_sec(t0, t1);
                 double tops = (static_cast<double>(total_threads) * iters * 32.0) / (sec * 1e12);
                 out.push_back({"GPU", "INT32 MAD (CUDA PTX)", tops, "TOPS", ctx.dev_name});
+            }
+
+            if (fn_fp16 && d_out) {
+                uint32_t iters = opts.quick ? 40000 : 120000;
+                void* params[] = {&d_out, &iters};
+                auto t0 = Clock::now();
+                api->cuLaunchKernel(fn_fp16, grid_dim, 1, 1, block_dim, 1, 1, 0, nullptr, params, nullptr);
+                api->cuCtxSynchronize();
+                auto t1 = Clock::now();
+                double sec = elapsed_sec(t0, t1);
+                // 32 fma.rn.f16x2 per iter * 4 FLOPs each = 128 FLOPs/iter
+                double tflops = (static_cast<double>(total_threads) * iters * 128.0) / (sec * 1e12);
+                out.push_back({"GPU", "FP16 FMA (CUDA PTX)", tflops, "TFLOPS", ctx.dev_name});
             }
 
             if (d_out) api->cuMemFree_v2(d_out);

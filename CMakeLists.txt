@@ -56,6 +56,8 @@ else()
     set(WAYLAND_GEN_SRCS "")
 endif()
 
+set(IMGUI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui")
+
 add_executable(sysbench
     src/main.cpp
     src/cpu_bench.cpp
@@ -65,7 +67,16 @@ add_executable(sysbench
     src/vram_bench.cpp
     src/display_bench.cpp
     src/net_bench.cpp
+    src/os_bench.cpp
+    src/telemetry.cpp
     src/tui.cpp
+    src/gui.cpp
+    "${IMGUI_DIR}/imgui.cpp"
+    "${IMGUI_DIR}/imgui_draw.cpp"
+    "${IMGUI_DIR}/imgui_tables.cpp"
+    "${IMGUI_DIR}/imgui_widgets.cpp"
+    "${IMGUI_DIR}/backends/imgui_impl_glfw.cpp"
+    "${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp"
     ${WAYLAND_GEN_SRCS}
     ${SPV_GEN_SRCS}
 )
@@ -73,6 +84,8 @@ add_executable(sysbench
 target_include_directories(sysbench PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${WAYLAND_GEN_DIR}"
+    "${IMGUI_DIR}"
+    "${IMGUI_DIR}/backends"
 )
 
 target_compile_options(sysbench PRIVATE
@@ -83,12 +96,19 @@ target_compile_options(sysbench PRIVATE
 target_compile_definitions(sysbench PRIVATE
     HAVE_WAYLAND_XDG=${HAVE_WAYLAND_XDG}
     HAVE_VK_SPV=${HAVE_VK_SPV}
+    SYSBENCH_ICON_PATH="${CMAKE_CURRENT_SOURCE_DIR}/assets/sysbench_icon.png"
 )
 
 find_package(Threads REQUIRED)
+find_package(glfw3 REQUIRED)
+find_package(OpenGL REQUIRED)
+find_package(PNG REQUIRED)
 target_link_libraries(sysbench PRIVATE
     Threads::Threads
     dl
+    glfw
+    OpenGL::GL
+    PNG::PNG
     wayland-client
     X11
     Xrandr

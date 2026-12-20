@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <ctime>
+#include <fstream>
+#include <iomanip>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -56,6 +59,8 @@ int category_color(const std::string& cat) {
     if (cat == "VRAM") return 7;     // Blue
     if (cat == "Display" || cat == "System") return 4; // Red
     if (cat == "Network") return 8;  // White
+    if (cat == "OS") return 1;       // Cyan
+    if (cat == "Sensors") return 3;  // Yellow
     return 2;
 }
 
@@ -100,6 +105,8 @@ int run_tui(const SystemInfo& sys, BenchOptions opts) {
         {"VRAM", opts.run_vram, SubState::Idle, run_vram_benchmark},
         {"Display", opts.run_display, SubState::Idle, run_display_benchmark},
         {"Network", opts.run_net, SubState::Idle, run_net_benchmark},
+        {"OS", opts.run_os, SubState::Idle, run_os_benchmark},
+        {"Sensors", opts.run_sensors, SubState::Idle, run_sensors_benchmark},
     };
 
     int cursor = 0;
@@ -399,7 +406,7 @@ int run_tui(const SystemInfo& sys, BenchOptions opts) {
             c.wattroff(ftr_win, color_pair(running_job.load() ? 3 : 2));
         }
         c.mvwprintw(ftr_win, 1, 1,
-                    "[Tab] Focus  [Up/Dn] Move/Scroll  [PgUp/Dn/u/d] Scroll Results  [Space] Toggle  [r] Run  [q] Quit");
+                    "[Tab] Focus  [Up/Dn] Move/Scroll  [Space] Toggle  [r] Run  [e] Export JSON  [q] Quit");
         c.wrefresh(ftr_win);
 
         if (running_job.load()) {
@@ -465,6 +472,46 @@ int run_tui(const SystemInfo& sys, BenchOptions opts) {
         case 's':
         case 'S':
             start_job(true);
+            break;
+        case 'e':
+        case 'E':
+            if (!running_job.load()) {
+                std::lock_guard<std::mutex> lk(data_mtx);
+                if (results.empty()) {
+                    status_msg = "Nothing to export yet. Run a benchmark first.";
+                } else {
+                    std::string fname = "sysbench_report_" + std::to_string(std::time(nullptr)) + ".json";
+                    std::ofstream f(fname);
+                    if (f) {
+                        auto esc = [](const std::string& s) {
+                            std::string out;
+                            for (char ch : s) {
+                                if (ch == '"') out += "\\\"";
+                                else if (ch == '\\') out += "\\\\";
+                                else out += ch;
+                            }
+                            return out;
+                        };
+                        f << "{\n  \"system\": {\"os\": \"" << esc(sys.os_name)
+                          << "\", \"cpu\": \"" << esc(sys.cpu_model)
+                          << "\", \"ram_gib\": " << std::fixed << std::setprecision(2) << sys.total_ram_gb << "},\n";
+                        f << "  \"metrics\": [\n";
+                        for (size_t i = 0; i < results.size(); ++i) {
+                            const auto& m = results[i];
+                            f << "    {\"category\": \"" << esc(m.category)
+                              << "\", \"name\": \"" << esc(m.name)
+                              << "\", \"value\": " << std::fixed << std::setprecision(2) << m.value
+                              << ", \"unit\": \"" << esc(m.unit)
+                              << "\", \"note\": \"" << esc(m.note) << "\"}"
+                              << (i + 1 < results.size() ? "," : "") << "\n";
+                        }
+                        f << "  ]\n}\n";
+                        status_msg = "Exported JSON to " + fname;
+                    } else {
+                        status_msg = "Failed to export " + fname;
+                    }
+                }
+            }
             break;
         case '[':
             ids_scroll = std::max(0, ids_scroll - 1);

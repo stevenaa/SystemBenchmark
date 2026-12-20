@@ -1,5 +1,7 @@
 build/
 .sysbench_ssd_*.bin
+sysbench_report_*.json
+imgui.ini
 *.o
 *.a
 *.so

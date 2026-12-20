@@ -37,14 +37,20 @@ struct BenchOptions {
     bool run_vram = false;
     bool run_display = false;
     bool run_net = false;
+    bool run_os = false;
+    bool run_sensors = false;
     bool quick = false;
     bool json = false;
     bool tui = false;
+    bool gui = false;
     int threads = 0; // 0 = auto (hardware_concurrency)
+    int loop_count = 1;
     std::string ssd_path = "";
     std::string net_host = "127.0.0.1";
     uint16_t net_port = 19876;
     bool net_server = false;
+    std::string save_path = "";
+    std::string compare_path = "";
 };
 
 struct Metric {
@@ -83,6 +89,9 @@ std::vector<Metric> run_gpu_benchmark(const BenchOptions& opts);
 std::vector<Metric> run_vram_benchmark(const BenchOptions& opts);
 std::vector<Metric> run_display_benchmark(const BenchOptions& opts);
 std::vector<Metric> run_net_benchmark(const BenchOptions& opts);
+std::vector<Metric> run_os_benchmark(const BenchOptions& opts);
+std::vector<Metric> run_sensors_benchmark(const BenchOptions& opts);
 int run_tui(const SystemInfo& sys, BenchOptions opts);
+int run_gui(const SystemInfo& sys, BenchOptions opts);
 
 } // namespace sysbench
