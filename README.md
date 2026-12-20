@@ -66,6 +66,14 @@ sudo apt install cmake g++ git libglfw3-dev libgl-dev libpng-dev \
 
 ## Build & Run
 
+Quick user-local install (`~/.local/bin/sysbench` + desktop icon):
+```bash
+./install.sh          # or ./install.sh --deps to install system packages first
+                      # or ./install.sh --system for /usr/local
+                      # or ./install.sh --uninstall to remove
+```
+
+Or build manually:
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
