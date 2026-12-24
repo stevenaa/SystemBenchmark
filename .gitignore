@@ -1,9 +1,12 @@
-build/
-.sysbench_ssd_*.bin
-sysbench_report_*.json
-imgui.ini
+/build/
 *.o
 *.a
 *.so
+*.out
+compile_commands.json
+.cache/
+.sysbench_ssd_*.bin
+sysbench_report_*.json
+imgui.ini
 *.swp
 *~

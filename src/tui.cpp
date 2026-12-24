@@ -1,5 +1,5 @@
-#include "common.hpp"
-#include "curses_abi.hpp"
+#include "sysbench/common.hpp"
+#include "sysbench/curses_abi.hpp"
 
 #include <algorithm>
 #include <atomic>

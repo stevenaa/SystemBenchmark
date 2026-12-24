@@ -2,7 +2,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$REPO_ROOT"
 
 SYSTEM_INSTALL=0
 UNINSTALL=0
@@ -10,7 +11,7 @@ INSTALL_DEPS=0
 
 usage() {
     cat << 'EOF'
-Usage: ./install.sh [options]
+Usage: ./scripts/install.sh [options]
 
 Options:
   --user         Install to ~/.local (default, no root required)
@@ -90,21 +91,21 @@ if [[ "$INSTALL_DEPS" -eq 1 ]]; then
     fi
 fi
 
-if [[ ! -d "$SCRIPT_DIR/third_party/imgui" ]]; then
+if [[ ! -d "$REPO_ROOT/third_party/imgui" ]]; then
     echo "Dear ImGui not found in third_party/imgui; cloning v1.91.8..."
-    git clone --depth 1 --branch v1.91.8 https://github.com/ocornut/imgui.git "$SCRIPT_DIR/third_party/imgui"
+    git clone --depth 1 --branch v1.91.8 https://github.com/ocornut/imgui.git "$REPO_ROOT/third_party/imgui"
 fi
 
 echo "Configuring and building sysbench (Release)..."
-cmake -S "$SCRIPT_DIR" -B "$SCRIPT_DIR/build" -DCMAKE_BUILD_TYPE=Release
-cmake --build "$SCRIPT_DIR/build" -j"$(nproc)"
+cmake -S "$REPO_ROOT" -B "$REPO_ROOT/build/obj/release" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$REPO_ROOT/build/obj/release" -j"$(nproc)"
 
 echo "Installing to $PREFIX..."
-$SUDO install -Dm755 "$SCRIPT_DIR/build/sysbench" "$BIN_PATH"
-$SUDO install -Dm644 "$SCRIPT_DIR/assets/sysbench_icon.png" "$ICON_PATH"
+$SUDO install -Dm755 "$REPO_ROOT/build/bin/sysbench" "$BIN_PATH"
+$SUDO install -Dm644 "$REPO_ROOT/assets/sysbench_icon.png" "$ICON_PATH"
 
 TMP_DESKTOP="$(mktemp)"
-sed "s|^Exec=.*|Exec=$BIN_PATH|" "$SCRIPT_DIR/assets/sysbench.desktop" > "$TMP_DESKTOP"
+sed "s|^Exec=.*|Exec=$BIN_PATH|" "$REPO_ROOT/assets/sysbench.desktop" > "$TMP_DESKTOP"
 $SUDO install -Dm644 "$TMP_DESKTOP" "$DESKTOP_PATH"
 rm -f "$TMP_DESKTOP"
 

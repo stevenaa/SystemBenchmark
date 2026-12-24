@@ -9,6 +9,10 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/build/bin")
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/build/lib")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/build/lib")
+
 # Generate xdg-shell Wayland protocol client header/code if wayland-scanner is available
 find_program(WAYLAND_SCANNER wayland-scanner)
 set(XDG_SHELL_XML "/usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml")
@@ -88,9 +92,17 @@ target_include_directories(sysbench PRIVATE
     "${IMGUI_DIR}/backends"
 )
 
+set_target_properties(sysbench PROPERTIES
+    OUTPUT_NAME "$<IF:$<CONFIG:Debug>,sysbench-debug,sysbench>"
+)
+
 target_compile_options(sysbench PRIVATE
-    $<$<COMPILE_LANGUAGE:CXX>:-O3 -march=native -Wall -Wextra -Wno-unused-parameter>
-    $<$<COMPILE_LANGUAGE:C>:-O3 -Wall -Wextra>
+    $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Release>>:-O3 -march=native -Wall -Wextra -Wno-unused-parameter>
+    $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Debug>>:-O0 -g3 -march=native -Wall -Wextra -Wno-unused-parameter>
+    $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<OR:$<CONFIG:Release>,$<CONFIG:Debug>>>>:-O2 -march=native -Wall -Wextra -Wno-unused-parameter>
+    $<$<AND:$<COMPILE_LANGUAGE:C>,$<CONFIG:Release>>:-O3 -Wall -Wextra>
+    $<$<AND:$<COMPILE_LANGUAGE:C>,$<CONFIG:Debug>>:-O0 -g3 -Wall -Wextra>
+    $<$<AND:$<COMPILE_LANGUAGE:C>,$<NOT:$<OR:$<CONFIG:Release>,$<CONFIG:Debug>>>>:-O2 -Wall -Wextra>
 )
 
 target_compile_definitions(sysbench PRIVATE

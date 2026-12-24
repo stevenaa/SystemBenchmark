@@ -1,4 +1,4 @@
-#include "common.hpp"
+#include "sysbench/common.hpp"
 
 #include <algorithm>
 #include <cmath>

@@ -1,0 +1,69 @@
+STANDARD REPO & BUILD FOLDER STRUCTURE
+======================================
+
+<repo-name>/
+├── .gitignore
+├── LICENSE
+├── Makefile              # or CMakeLists.txt / Justfile
+├── README.md
+│
+├── include/              # Public headers (C/C++)
+│   └── <project>/
+│       └── *.hpp
+├── src/                  # Implementation & entry point
+│   └── *.cpp
+├── tests/                # Unit & integration tests
+│   └── test_*.cpp
+├── third_party/          # Vendored deps (only if not using a package manager)
+│
+├── docs/                 # Documentation, specs, diagrams, notes
+├── scripts/              # Build, lint, release, or dev helper scripts
+├── assets/               # Static data, fixtures, icons, sample files
+│
+└── build/                # Gitignored — ALL generated outputs live here
+    ├── obj/              # Intermediate object files (.o)
+    │   ├── debug/
+    │   └── release/
+    ├── bin/              # Compiled executables (app, app-debug, test_*)
+    ├── lib/              # Static/shared libraries (.a, .so)
+    └── dist/             # Packaged releases / archives
+
+
+RULES
+-----
+1. One gitignored output root (build/)
+   - Never put .o files or compiled binaries in the repo root, src/, or include/.
+   - Cleaning a repo is always: rm -rf build/
+
+2. Separate debug/ and release/ under build/obj/
+   - Switching build flags never overwrites or mixes object files.
+
+3. Consistent top-level commands in every repo
+   - make / make build   -> release binary in build/bin/
+   - make debug          -> debug binary in build/bin/
+   - make test           -> build & run tests from tests/
+   - make clean          -> rm -rf build/
+
+
+MINIMAL .gitignore
+------------------
+/build/
+*.o
+*.a
+*.so
+*.out
+compile_commands.json
+.cache/
+
+
+QUICK SETUP COMMAND
+-------------------
+mkdir -p include/<project> src tests docs scripts assets build/obj/debug build/obj/release build/bin
+
+
+ADAPTING TO OTHER LANGUAGES
+---------------------------
+- C / C++     : include/<project>/ + src/  -> build/obj/, build/bin/, build/lib/
+- Rust        : src/                       -> target/ (Cargo default) or alias in Justfile
+- Go          : cmd/ + internal/           -> build/bin/
+- Python / JS : src/                       -> build/dist/

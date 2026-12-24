@@ -17,7 +17,7 @@ A C++20, x86-64 inline assembly, AVX2/FMA, CUDA PTX, and Vulkan SPIR-V system be
 
 ## Dear ImGui Desktop GUI (Default)
 
-Running `./build/sysbench` launches the Dear ImGui (GLFW + OpenGL3) desktop GUI by default:
+Running `./build/bin/sysbench` launches the Dear ImGui (GLFW + OpenGL3) desktop GUI by default:
 - **Themes**: `System` (auto-detects KDE/GTK/GNOME dark or light preference), `Dark`, and `Light`.
 - **Controls**: `Run Selected` / `Cancel`, per-subsystem `Run` buttons, `Quick` mode, `Live Sensors` (with 60-sample `CPU C` / `GPU C` / `GPU W` sparklines), `Set Base` / `Load Base` / `Clear Base` (`Delta %` column), `Copy MD`, `Export JSON`, metric text filter, `A-` / `A+` font scaling (`11px`–`24px`, `Ctrl+=` / `Ctrl+-`), draggable pane splitters, and `Exit`.
 - **Persistence**: Saves theme, font size, Quick mode, Live Sensors, and pane splitter sizes to `~/.config/sysbench/settings.conf`.
@@ -39,7 +39,7 @@ Running `./build/sysbench` launches the Dear ImGui (GLFW + OpenGL3) desktop GUI 
 ## Required Libraries & Build Dependencies
 
 ### Core & GUI Libraries
-- **Build toolchain**: `cmake >= 3.20`, C++20 compiler (`g++` or `clang++`), `git`
+- **Build toolchain**: `cmake >= 3.20`, `make`, C++20 compiler (`g++` or `clang++`), `git`
 - **GUI & Windowing**: `glfw3`, `OpenGL` (`libglvnd`), `libpng` (`libpng16`)
 - **Display / Wayland / X11**: `wayland-client`, `wayland-protocols` + `wayland-scanner` (for `xdg-shell`), `libX11`, `libXrandr`
 - **Vulkan Compute Shader**: `glslc` (`shaderc`) — optional at build time to compile `shaders/fma_fp32.comp`
@@ -68,33 +68,35 @@ sudo apt install cmake g++ git libglfw3-dev libgl-dev libpng-dev \
 
 Quick user-local install (`~/.local/bin/sysbench` + desktop icon):
 ```bash
-./install.sh          # or ./install.sh --deps to install system packages first
-                      # or ./install.sh --system for /usr/local
-                      # or ./install.sh --uninstall to remove
+./scripts/install.sh          # or ./scripts/install.sh --deps to install system packages first
+                              # or ./scripts/install.sh --system for /usr/local
+                              # or ./scripts/install.sh --uninstall to remove
 ```
 
-Or build manually:
+Or build using `make` (wraps CMake with separated `build/obj/{release,debug}` and `build/bin/`):
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j$(nproc)
+make              # release binary -> build/bin/sysbench
+make debug        # debug binary   -> build/bin/sysbench-debug
+make test         # build & run tests from tests/
+make clean        # rm -rf build/
 
 # Dear ImGui desktop GUI (default)
-./build/sysbench
+./build/bin/sysbench
 
 # Interactive ncurses TUI
-./build/sysbench --tui
+./build/bin/sysbench --tui
 
 # Run all benchmarks (CLI)
-./build/sysbench --cli
+./build/bin/sysbench --cli
 
 # Quick run, JSON output, baseline save/compare, thermal-soak loop, or Equipment IDs
-./build/sysbench --cli --quick --save baseline.json
-./build/sysbench --cli --quick --compare baseline.json
-./build/sysbench --cpu --quick --loop 3
-./build/sysbench --ids
+./build/bin/sysbench --cli --quick --save baseline.json
+./build/bin/sysbench --cli --quick --compare baseline.json
+./build/bin/sysbench --cpu --quick --loop 3
+./build/bin/sysbench --ids
 
 # Individual subsystems (CLI)
-./build/sysbench --cpu --ram --gpu --vram --ssd --display --net --os --sensors
+./build/bin/sysbench --cpu --ram --gpu --vram --ssd --display --net --os --sensors
 ```
 
 ### Desktop Icon Integration (Wayland / KDE / GNOME)
@@ -105,6 +107,23 @@ mkdir -p ~/.local/share/icons/hicolor/256x256/apps ~/.local/share/applications
 cp assets/sysbench_icon.png ~/.local/share/icons/hicolor/256x256/apps/sysbench.png
 cp assets/sysbench.desktop ~/.local/share/applications/sysbench.desktop
 update-desktop-database ~/.local/share/applications 2>/dev/null || true
+```
+
+## Repository Layout
+
+```text
+.
+├── CMakeLists.txt
+├── Makefile              # build, debug, test, clean targets
+├── include/sysbench/     # Public headers (*.hpp)
+├── src/                  # Implementation & entry point (*.cpp)
+├── shaders/              # Vulkan compute shaders (fma_fp32.comp)
+├── tests/                # Unit & integration tests (test_*.cpp)
+├── third_party/imgui/    # Vendored Dear ImGui (v1.91.8)
+├── docs/                 # Documentation & notes
+├── scripts/install.sh    # User/system install & uninstall helper
+├── assets/               # Desktop entry & icon
+└── build/                # Gitignored build outputs (obj/{debug,release}, bin, lib, dist)
 ```
 
 ## Runtime Dependencies

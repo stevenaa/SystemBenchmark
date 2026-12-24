@@ -1,6 +1,6 @@
-#include "common.hpp"
-#include "cuda_dyn.hpp"
-#include "vulkan_dyn.hpp"
+#include "sysbench/common.hpp"
+#include "sysbench/cuda_dyn.hpp"
+#include "sysbench/vulkan_dyn.hpp"
 
 #include <cstdint>
 #include <cstdlib>

@@ -1,5 +1,5 @@
-#include "common.hpp"
-#include "cuda_dyn.hpp"
+#include "sysbench/common.hpp"
+#include "sysbench/cuda_dyn.hpp"
 
 #include <cstdlib>
 #include <dirent.h>
