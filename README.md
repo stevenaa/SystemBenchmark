@@ -114,6 +114,7 @@ update-desktop-database ~/.local/share/applications 2>/dev/null || true
 ```text
 .
 ├── CMakeLists.txt
+├── LICENSE
 ├── Makefile              # build, debug, test, clean targets
 ├── include/sysbench/     # Public headers (*.hpp)
 ├── src/                  # Implementation & entry point (*.cpp)
